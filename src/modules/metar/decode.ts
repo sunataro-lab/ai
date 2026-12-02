@@ -127,8 +127,22 @@ const WX_PHENOMENA: Record<string, string> = {
 	PO: 'じん旋風', SQ: 'スコール', FC: '漏斗雲（竜巻など）', SS: '砂じん嵐', DS: '砂じん嵐',
 };
 
+// ---- 消毒 ----
+// AWC 由来の文字列を <plain> の外に出すときは、電文に出うる文字（英数字・空白・/ + - . ,）以外を落とす。
+// 利用者の入力は [A-Z]{4} に絞っているので注入の道は無いが、API の返事が想定外でも MFM やメンションにならないように
+
+export function safeText(s: string | null | undefined): string {
+	return (s ?? '').replace(/[^A-Za-z0-9 /+\-.,]/g, '').trim();
+}
+
+/** 原文を <plain> で囲む。原文の中の <plain> / </plain> は取り除く */
+export function plainRaw(s: string): string {
+	return `<plain>${s.replace(/<\/?plain>/gi, '')}</plain>`;
+}
+
 /** 1 つの天気の符号（例 "-SHRA"、"+TSRA"、"VCFG"）を日本語にする。読めない部分があれば原文を添える */
-export function weatherToken(code: string): string {
+export function weatherToken(rawCode: string): string {
+	const code = safeText(rawCode);
 	if (code === 'NSW') return '顕著な天気の終わり';
 	let rest = code;
 	let intensity = '';
@@ -176,7 +190,7 @@ export function cloudsText(clouds: AwcCloud[] | undefined, raw?: string, vertVis
 	}
 	const parts = clouds.map(c => {
 		if (c.cover === 'CLR' || c.cover === 'SKC' || c.cover === 'NSC' || c.cover === 'NCD' || c.cover === 'CAVOK') return '目立った雲なし';
-		const cover = COVER[c.cover] ?? c.cover;
+		const cover = COVER[c.cover] ?? safeText(c.cover);
 		const base = c.base != null ? `${c.base.toLocaleString('en-US')}ft` : '';
 		const type = c.type === 'CB' ? '（積乱雲）' : c.type === 'TCU' ? '（雄大積雲）' : '';
 		return `${cover}${base}${type}`;
@@ -222,7 +236,10 @@ const FLT_CAT: Record<string, string> = {
 export function trendText(raw: string): string | null {
 	if (/\bNOSIG\b/.test(raw)) return 'NOSIG（2 時間は大きな変化なしの見込み）';
 	const m = raw.match(/\b(BECMG|TEMPO)\b(.*)$/);
-	if (m) return `${m[1] === 'BECMG' ? 'BECMG（しだいに変わる）' : 'TEMPO（一時的に）'}${m[2].trim() ? `: ${m[2].trim()}` : ''}`;
+	if (m) {
+		const rest = safeText(m[2]);
+		return `${m[1] === 'BECMG' ? 'BECMG（しだいに変わる）' : 'TEMPO（一時的に）'}${rest ? `: ${rest}` : ''}`;
+	}
 	return null;
 }
 
@@ -230,14 +247,15 @@ export function trendText(raw: string): string | null {
 
 /** AWC の地点名（"Tokyo/Haneda Intl, 13, JP"）の先頭だけを使う */
 function shortName(name: string | undefined): string {
-	return (name ?? '').split(',')[0].trim();
+	return safeText((name ?? '').split(',')[0]);
 }
 
-export function decodeMetar(m: AwcMetar): string {
+/** displayName を渡すと、AWC の英語の地点名の代わりに使う（日本の空港の日本語名など） */
+export function decodeMetar(m: AwcMetar, displayName?: string): string {
 	const lines: string[] = [];
 	const when = m.obsTime != null ? `（${jst(m.obsTime)} JST 観測）` : '';
-	lines.push(`**${m.icaoId}** ${shortName(m.name)} METAR${when}`.replace(/\s+/g, ' ').trim());
-	lines.push(`<plain>${m.rawOb}</plain>`);
+	lines.push(`**${safeText(m.icaoId)}** ${displayName ?? shortName(m.name)} METAR${when}`.replace(/\s+/g, ' ').trim());
+	lines.push(plainRaw(m.rawOb));
 	const add = (label: string, v: string | null) => { if (v) lines.push(`${label}: ${v}`); };
 	add('風', windText(m.wdir, m.wspd, m.wgst));
 	add('視程', visibilityFromRaw(m.rawOb));
@@ -246,7 +264,7 @@ export function decodeMetar(m: AwcMetar): string {
 	const t = tempText(m.temp, m.dewp);
 	if (t) lines.push(t);
 	add('気圧', pressureText(m.altim, m.rawOb));
-	add('飛行区分', m.fltCat ? (FLT_CAT[m.fltCat] ?? m.fltCat) : null);
+	add('飛行区分', m.fltCat ? (FLT_CAT[m.fltCat] ?? safeText(m.fltCat)) : null);
 	add('傾向', trendText(m.rawOb.replace(/\bRMK\b.*$/, '')));
 	return lines.join('\n');
 }
@@ -255,12 +273,12 @@ const CHANGE: Record<string, string> = {
 	FM: 'から', BECMG: 'にかけてしだいに', TEMPO: 'の間に一時的に',
 };
 
-export function decodeTaf(t: AwcTaf): string {
+export function decodeTaf(t: AwcTaf, displayName?: string): string {
 	const lines: string[] = [];
 	const valid = t.validTimeFrom != null && t.validTimeTo != null ? `、${jst(t.validTimeFrom)}〜${jst(t.validTimeTo)} JST` : '';
 	const issued = t.issueTime ? `${jst(Date.parse(t.issueTime) / 1000)} JST 発表` : '';
-	lines.push(`**${t.icaoId}** ${shortName(t.name)} TAF（${issued}${valid}）`.replace('（、', '（').replace(/\s+/g, ' '));
-	lines.push(`<plain>${t.rawTAF}</plain>`);
+	lines.push(`**${safeText(t.icaoId)}** ${displayName ?? shortName(t.name)} TAF（${issued}${valid}）`.replace('（、', '（').replace(/\s+/g, ' '));
+	lines.push(plainRaw(t.rawTAF));
 	for (const f of t.fcsts ?? []) {
 		const parts: string[] = [];
 		const w = windText(f.wdir, f.wspd, f.wgst);
@@ -281,20 +299,57 @@ export function decodeTaf(t: AwcTaf): string {
 		} else if (f.fcstChange === 'BECMG' && f.timeBec != null) {
 			head = `${jst(f.timeFrom)}〜${jst(f.timeBec)} ${CHANGE.BECMG}`;
 		} else {
-			head = `${prob}${jst(f.timeFrom)}〜${jst(f.timeTo)} ${CHANGE[f.fcstChange] ?? f.fcstChange}`;
+			head = `${prob}${jst(f.timeFrom)}〜${jst(f.timeTo)} ${CHANGE[f.fcstChange] ?? safeText(f.fcstChange)}`;
 		}
 		lines.push(`・${head}: ${body}`);
 	}
 	return lines.join('\n');
 }
 
+// ---- 日本の主要空港（定期投稿の候補と、日本語名の表示に使う） ----
+
+export const JP_AIRPORTS: Record<string, string> = {
+	RJTT: '東京国際空港（羽田）',
+	RJAA: '成田国際空港',
+	RJBB: '関西国際空港',
+	RJOO: '大阪国際空港（伊丹）',
+	RJGG: '中部国際空港',
+	RJCC: '新千歳空港',
+	RJFF: '福岡空港',
+	ROAH: '那覇空港',
+	RJSS: '仙台空港',
+	RJOA: '広島空港',
+	RJFK: '鹿児島空港',
+	RJBE: '神戸空港',
+	RJCH: '函館空港',
+	RJFT: '熊本空港',
+	RJSN: '新潟空港',
+	RJNK: '小松空港',
+};
+
+/** 直近に選んだものを避けて、候補から 1 つ選ぶ（random は 0 以上 1 未満を返す関数。試験で差し替える） */
+export function pickAirport(recent: string[], random: () => number = Math.random): string {
+	const all = Object.keys(JP_AIRPORTS);
+	const pool = all.filter(c => !recent.includes(c));
+	const from = pool.length > 0 ? pool : all;
+	return from[Math.floor(random() * from.length)];
+}
+
+/** 日本時間の時（0〜23） */
+export function jstHour(nowMs: number): number {
+	return new Date(nowMs + 9 * 3600 * 1000).getUTCHours();
+}
+
 // ---- 呼びかけの判定 ----
 
 /** メンションの本文（メンションを除いたもの）から ICAO と欲しいもの（両方 / METAR / TAF）を読む */
 export function parseRequest(text: string): { icao: string; want: 'both' | 'metar' | 'taf' } | null {
-	const m = text.trim().match(/^(?:(metar|taf)\s+)?([a-z]{4})(?:\s+(metar|taf))?$/i);
+	const t = text.trim();
+	// 4 文字だけのときは大文字に限る（「kind」→ KIND のように、英単語が実在の地点と同じつづりで横取りされないため）
+	if (/^[A-Z]{4}$/.test(t)) return { icao: t, want: 'both' };
+	// metar / taf を付けたときは、小文字の地点コードも受ける
+	const m = t.match(/^(?:(metar|taf)\s+([a-z]{4})|([a-z]{4})\s+(metar|taf))$/i);
 	if (!m) return null;
-	if (m[1] && m[3]) return null; // 「metar RJTT taf」のような両方指定は受けない
-	const kind = (m[1] ?? m[3] ?? '').toLowerCase();
-	return { icao: m[2].toUpperCase(), want: kind === 'metar' ? 'metar' : kind === 'taf' ? 'taf' : 'both' };
+	const kind = (m[1] ?? m[4]).toLowerCase();
+	return { icao: (m[2] ?? m[3]).toUpperCase(), want: kind === 'metar' ? 'metar' : 'taf' };
 }

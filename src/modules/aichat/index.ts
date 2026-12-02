@@ -516,14 +516,21 @@ export default class extends Module {
 		const tl = await this.ai.api('notes/local-timeline', {
 			limit: 30
 		});
+		// homelab 2026-12-02: 藍への呼びかけ（メンション。「aichat ggg …」や METAR の「RJTT」など）は、
+		// ランダムトークで話しかける相手のノートにしない（呼びかけそのものに、もう一度返事をしてしまうため）
+		const aiId = this.ai.account.id;
+		const aiMention = new RegExp(`(^|\\s)@${this.ai.account.username}(@|\\s|$)`, 'i');
 		const interestedNotes = tl.filter(note =>
-			note.userId !== this.ai.account.id &&
+			note.userId !== aiId &&
 			note.text != null &&
 			note.replyId == null &&
 			note.renoteId == null &&
 			note.cw == null &&
 			note.files.length == 0 &&
-			!note.user.isBot
+			!note.user.isBot &&
+			!(note.mentions ?? []).includes(aiId) &&
+			!aiMention.test(note.text) &&
+			!note.text.toLowerCase().includes(this.name)
 		);
 
 		// 対象が存在しない場合は処理終了

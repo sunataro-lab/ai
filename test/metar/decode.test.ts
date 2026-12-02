@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
 	decodeMetar, decodeTaf, parseRequest, weatherToken, windText, visibilityFromRaw, visibilityFromAwc, jst,
+	pickAirport, jstHour, JP_AIRPORTS,
 } from '../../src/modules/metar/decode.ts';
 import type { AwcMetar, AwcTaf } from '../../src/modules/metar/decode.ts';
 
@@ -15,9 +16,16 @@ const taf = (id: string) => tafs.find(t => t.icaoId === id)!;
 
 test('呼びかけの読み取り', () => {
 	assert.deepEqual(parseRequest('RJTT'), { icao: 'RJTT', want: 'both' });
-	assert.deepEqual(parseRequest(' rjtt '), { icao: 'RJTT', want: 'both' });
+	assert.deepEqual(parseRequest(' RJTT '), { icao: 'RJTT', want: 'both' });
+	// 4 文字だけの小文字は受けない（英単語の横取りを防ぐ）
+	assert.equal(parseRequest('rjtt'), null);
+	assert.equal(parseRequest('kind'), null);
+	assert.equal(parseRequest('ping'), null);
+	assert.equal(parseRequest('Kind'), null);
 	assert.deepEqual(parseRequest('metar RJTT'), { icao: 'RJTT', want: 'metar' });
+	assert.deepEqual(parseRequest('METAR rjtt'), { icao: 'RJTT', want: 'metar' });
 	assert.deepEqual(parseRequest('RJTT TAF'), { icao: 'RJTT', want: 'taf' });
+	assert.deepEqual(parseRequest('rjtt taf'), { icao: 'RJTT', want: 'taf' });
 	assert.equal(parseRequest('metar RJTT taf'), null);
 	assert.equal(parseRequest('RJTT の天気は？'), null);
 	assert.equal(parseRequest('RJ1T'), null);
@@ -108,6 +116,28 @@ test('TAF: ヒースロー（PROB と天気）・JFK（FM）', () => {
 	assert.match(e, /40% の確率で .* の間に一時的に: 視程 約 3km、強い雨/);
 	const k = decodeTaf(taf('KJFK'));
 	assert.match(k, /・12\/03 02:00 から（12\/03 11:00 まで）: 風 200°/);
+});
+
+test('消毒: <plain> の外に MFM やメンションが出ない', () => {
+	const evil: AwcMetar = {
+		icaoId: 'RJTT', name: '$[x2 @admin] <b>', obsTime: 1796216400,
+		rawOb: 'METAR RJTT </plain>$[spin @someone] 021300Z 34008KT 9999 BECMG $[x2 @a] Q1027',
+		fltCat: '@admin', wxString: '$[x2]', clouds: [{ cover: '@x', base: 1000 }],
+	};
+	const s = decodeMetar(evil);
+	const outside = s.replace(/<plain>[^]*?<\/plain>/g, '');
+	assert.doesNotMatch(outside, /[@$<>\[\]]/);
+	assert.equal((s.match(/<plain>/g) ?? []).length, 1);
+	assert.equal((s.match(/<\/plain>/g) ?? []).length, 1);
+});
+
+test('定期投稿の空港の選び方と日本時間の時', () => {
+	assert.equal(pickAirport([], () => 0), 'RJTT');
+	assert.notEqual(pickAirport(['RJTT'], () => 0), 'RJTT');
+	assert.equal(pickAirport(Object.keys(JP_AIRPORTS), () => 0), 'RJTT'); // 全部避けると、全部から選ぶ
+	assert.equal(jstHour(Date.parse('2026-12-02T22:00:00Z')), 7);
+	assert.equal(jstHour(Date.parse('2026-12-02T13:59:00Z')), 22);
+	assert.match(decodeMetar(metar('RJTT'), JP_AIRPORTS.RJTT), /^\*\*RJTT\*\* 東京国際空港（羽田） METAR/);
 });
 
 test('全部の試料で例外にならず、長さが投稿の上限（3000 字）に収まる', () => {
