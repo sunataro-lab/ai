@@ -17,7 +17,8 @@ import { decodeMetar, decodeTaf, parseRequest, JP_AIRPORTS, pickAirport, jstHour
 import type { AwcMetar, AwcTaf } from './decode.js';
 
 const API = 'https://aviationweather.gov/api/data';
-const USER_AGENT = 'ai-chan-metar-module/1.0';
+// AWC は独自の User-Agent を推奨（自動のフィルタで止められないように）。連絡先は別名のフォークの URL にする
+const USER_AGENT = 'ai-chan-metar-module/1.0 (+https://github.com/sunataro-lab/ai)';
 const CACHE_MS = 5 * 60 * 1000; // 地点ごとに 5 分（METAR は 30〜60 分ごとに出る）
 const LIMIT_COUNT = 6; // 1 人あたり
 const LIMIT_WINDOW_MS = 10 * 60 * 1000; // 10 分に 6 回まで
