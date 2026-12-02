@@ -135,6 +135,15 @@ export function safeText(s: string | null | undefined): string {
 	return (s ?? '').replace(/[^A-Za-z0-9 /+\-.,]/g, '').trim();
 }
 
+/** 数値の項目は、数でなければ null として扱う（API が想定外の型を返しても、文字列がそのまま出ないように） */
+export function num(v: unknown): number | null {
+	return typeof v === 'number' && Number.isFinite(v) ? v : null;
+}
+
+function cleanClouds(clouds: AwcCloud[] | undefined): AwcCloud[] {
+	return (clouds ?? []).map(c => ({ ...c, base: num(c.base) }));
+}
+
 /** 原文を <plain> で囲む。原文の中の <plain> / </plain> は取り除く */
 export function plainRaw(s: string): string {
 	return `<plain>${s.replace(/<\/?plain>/gi, '')}</plain>`;
@@ -257,13 +266,13 @@ export function decodeMetar(m: AwcMetar, displayName?: string): string {
 	lines.push(`**${safeText(m.icaoId)}** ${displayName ?? shortName(m.name)} METAR${when}`.replace(/\s+/g, ' ').trim());
 	lines.push(plainRaw(m.rawOb));
 	const add = (label: string, v: string | null) => { if (v) lines.push(`${label}: ${v}`); };
-	add('風', windText(m.wdir, m.wspd, m.wgst));
+	add('風', windText(typeof m.wdir === 'string' ? m.wdir : num(m.wdir), num(m.wspd), num(m.wgst)));
 	add('視程', visibilityFromRaw(m.rawOb));
 	add('天気', weatherText(m.wxString));
-	add('雲', cloudsText(m.clouds, m.rawOb, m.vertVis));
-	const t = tempText(m.temp, m.dewp);
+	add('雲', cloudsText(cleanClouds(m.clouds), m.rawOb, num(m.vertVis)));
+	const t = tempText(num(m.temp), num(m.dewp));
 	if (t) lines.push(t);
-	add('気圧', pressureText(m.altim, m.rawOb));
+	add('気圧', pressureText(num(m.altim), m.rawOb));
 	add('飛行区分', m.fltCat ? (FLT_CAT[m.fltCat] ?? safeText(m.fltCat)) : null);
 	add('傾向', trendText(m.rawOb.replace(/\bRMK\b.*$/, '')));
 	return lines.join('\n');
@@ -281,17 +290,18 @@ export function decodeTaf(t: AwcTaf, displayName?: string): string {
 	lines.push(plainRaw(t.rawTAF));
 	for (const f of t.fcsts ?? []) {
 		const parts: string[] = [];
-		const w = windText(f.wdir, f.wspd, f.wgst);
+		const w = windText(typeof f.wdir === 'string' ? f.wdir : num(f.wdir), num(f.wspd), num(f.wgst));
 		if (w) parts.push(`風 ${w}`);
 		const v = visibilityFromAwc(f.visib);
 		if (v) parts.push(`視程 ${v}`);
 		const wx = weatherText(f.wxString);
 		if (wx) parts.push(wx);
-		const c = cloudsText(f.clouds, undefined, f.vertVis);
+		const c = cloudsText(cleanClouds(f.clouds), undefined, num(f.vertVis));
 		if (c) parts.push(`雲 ${c}`);
 		const body = parts.length > 0 ? parts.join('、') : '（変化なし、または読み下せる項目なし）';
 		let head: string;
-		const prob = f.probability != null ? `${f.probability}% の確率で ` : '';
+		const p = num(f.probability);
+		const prob = p != null ? `${p}% の確率で ` : '';
 		if (f.fcstChange == null) {
 			head = `${jst(f.timeFrom)}〜${jst(f.timeTo)}`;
 		} else if (f.fcstChange === 'FM') {

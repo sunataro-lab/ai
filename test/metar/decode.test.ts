@@ -119,11 +119,13 @@ test('TAF: ヒースロー（PROB と天気）・JFK（FM）', () => {
 });
 
 test('消毒: <plain> の外に MFM やメンションが出ない', () => {
-	const evil: AwcMetar = {
+	const evil = {
 		icaoId: 'RJTT', name: '$[x2 @admin] <b>', obsTime: 1796216400,
 		rawOb: 'METAR RJTT </plain>$[spin @someone] 021300Z 34008KT 9999 BECMG $[x2 @a] Q1027',
-		fltCat: '@admin', wxString: '$[x2]', clouds: [{ cover: '@x', base: 1000 }],
-	};
+		fltCat: '@admin', wxString: '$[x2]', clouds: [{ cover: '@x', base: '$[x2 @b]' }],
+		// 数値の項目に文字列が来ても、そのまま出さない
+		wdir: 340, wspd: '$[spin @c]', wgst: '@d', temp: '@e', dewp: 5, altim: '<i>', vertVis: '@f',
+	} as unknown as AwcMetar;
 	const s = decodeMetar(evil);
 	const outside = s.replace(/<plain>[^]*?<\/plain>/g, '');
 	assert.doesNotMatch(outside, /[@$<>\[\]]/);
