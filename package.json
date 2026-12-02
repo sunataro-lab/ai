@@ -6,7 +6,8 @@
 		"start": "node ./built",
 		"start-daemon": "nodemon ./built",
 		"build": "tspc",
-		"test": "jest"
+		"test": "jest",
+		"test:metar": "node --test test/metar/"
 	},
 	"dependencies": {
 		"@types/chalk": "2.2.0",

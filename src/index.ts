@@ -35,6 +35,7 @@ import PollModule from './modules/poll/index.js';
 import ReminderModule from './modules/reminder/index.js';
 import CheckCustomEmojisModule from './modules/check-custom-emojis/index.js';
 import AiChatModule from './modules/aichat/index.js';
+import MetarModule from './modules/metar/index.js';
 
 console.log('   __    ____  _____  ___ ');
 console.log('  /__\\  (_  _)(  _  )/ __)');
@@ -74,6 +75,8 @@ promiseRetry(retry => {
 	// 藍起動
 	new 藍(account, [
 		new CoreModule(),
+		// ICAO の 4 文字だけのメンションに反応する。地点が無ければ false で次に回すので、aichat より前に置く
+		new MetarModule(),
 		new AiChatModule(),
 		new ReminderModule(),
 		new TalkModule(),
