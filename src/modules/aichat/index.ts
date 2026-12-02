@@ -86,9 +86,9 @@ const GEMINI_FLASH = 'gemini-flash';
 const TYPE_PLAMO = 'plamo';
 const GROUNDING_TARGET = 'ggg';
 
-const GEMINI_20_FLASH_API = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent';
+const GEMINI_20_FLASH_API = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-lite-latest:generateContent';
 // const GEMINI_15_FLASH_API = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent';
-const GEMINI_15_PRO_API = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-pro:generateContent';
+const GEMINI_15_PRO_API = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-pro-latest:generateContent';
 const PLAMO_API = 'https://platform.preferredai.jp/api/completion/v1/chat/completions';
 
 const RANDOMTALK_DEFAULT_PROBABILITY = 0.02;// デフォルトのrandomTalk確率
@@ -244,7 +244,7 @@ export default class extends Module {
 			json: geminiOptions,
 		};
 
-		this.log(JSON.stringify(options));
+		this.log(JSON.stringify({ ...options, searchParams: { key: "<redacted>" } }));
 		let res_data:any = null;
 		let responseText:string = '';
 		try {
@@ -296,8 +296,21 @@ export default class extends Module {
 			}
 		} catch (err: unknown) {
 			this.log('Error By Call Gemini');
+			// homelab 2026-12-02: ログに出す前にキーの形を伏せる（got を上げると message に URL が入るため）
+			const redact = (s: string) => s.replace(/([?&]key=)[^&\s"]+/g, '$1<redacted>').replace(/AQ\.[0-9A-Za-z_.-]{20,}/g, 'AQ.<redacted>').replace(/AIza[0-9A-Za-z_-]{20,}/g, 'AIza<redacted>');
 			if (err instanceof Error) {
-				this.log(`${err.name}\n${err.message}\n${err.stack}`);
+				this.log(redact(`${err.name}\n${err.message}\n${err.stack}`));
+			}
+			// homelab 2026-12-02: google_search 付き（ggg）が 429 で断られたら、検索なしで聞き直す
+			const statusCode = (err as any)?.response?.statusCode;
+			if (statusCode != null) {
+				this.log('Gemini error body: ' + redact(String((err as any)?.response?.body ?? '').slice(0, 500)));
+			}
+			if (aiChat.grounding && statusCode === 429) {
+				this.log('Grounding was rejected (429). Retrying without google_search.');
+				const retry: string = await this.genTextByGemini({ ...aiChat, grounding: false }, files);
+				if (retry) return retry + '\n\n（Google検索は今は使えないため、検索なしで答えました）';
+				return retry;
 			}
 		}
 		return responseText;
@@ -713,7 +726,7 @@ export default class extends Module {
 			this.log('Subscribe&Set Timer...');
 
 			// メンションをsubscribe
-			this.subscribeReply(reply.id, reply.id);
+			this.subscribeReply(reply.id, false, reply.id);
 
 			// タイマーセット
 			this.setTimeoutWithPersistence(TIMEOUT_TIME, {
