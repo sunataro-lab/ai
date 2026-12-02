@@ -133,6 +133,15 @@ test('消毒: <plain> の外に MFM やメンションが出ない', () => {
 	assert.equal((s.match(/<\/plain>/g) ?? []).length, 1);
 });
 
+test('定期便のある日本の空港の表', () => {
+	const keys = Object.keys(JP_AIRPORTS);
+	assert.equal(keys.length, 70);
+	assert.equal(keys[0], 'RJTT');
+	for (const k of keys) assert.match(k, /^R[JO][A-Z]{2}$/, k);
+	// AWC に METAR が無くて外したもの
+	for (const k of ['RJTH', 'RJNA', 'RJSD', 'RJDS']) assert.equal(JP_AIRPORTS[k], undefined, k);
+});
+
 test('定期投稿の空港の選び方と日本時間の時', () => {
 	assert.equal(pickAirport([], () => 0), 'RJTT');
 	assert.notEqual(pickAirport(['RJTT'], () => 0), 'RJTT');

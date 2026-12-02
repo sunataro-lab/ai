@@ -5,7 +5,7 @@
  * - 本文が大文字の 4 文字だけのとき、または metar / taf と地点コード（大文字・小文字どちらでも）だけのときに限って反応する
  *   （小文字の 4 文字だけ「kind」などは、実在の地点 KIND と同じつづりでも横取りしない）
  * - 地点のデータが無ければ false を返し、ほかのモジュールに回す
- * - 定期投稿: 日本の主要空港から 1 つ選び、日本時間の 7〜22 時に 3 時間ごと（config で変えられる）に METAR を投稿する
+ * - 定期投稿: 定期便のある日本の空港（70 か所）から 1 つ選び、日本時間の 7〜22 時に 3 時間ごと（config で変えられる）に METAR を投稿する
  * - データは Aviation Weather Center（NOAA）の API。鍵は要らない
  */
 import got from 'got';
@@ -28,12 +28,14 @@ const FOOTER = '<small>出典: Aviation Weather Center（NOAA）。参考の読�
 type Station = { at: number; metar: AwcMetar | null; taf: AwcTaf | null; failed?: boolean };
 const FAIL_CACHE_MS = 2 * 60 * 1000; // 取りに行けなかった地点は 2 分おく
 
-// 定期投稿: 日本の主要空港から 1 つ選び、METAR の読み下しを投稿する
+// 定期投稿: 定期便のある日本の空港（JP_AIRPORTS の 70 か所）から 1 つ選び、METAR の読み下しを投稿する
 const AUTO_DEFAULT_INTERVAL_MIN = 180; // 3 時間ごと
 const AUTO_CHECK_MS = 10 * 60 * 1000; // 10 分ごとに、投稿する時刻かを見る
 const AUTO_HOUR_FROM = 7; // 日本時間の 7 時から
 const AUTO_HOUR_TO = 22; // 22 時台まで（夜中は投稿しない）
-const AUTO_AVOID_RECENT = 5; // 直近 5 回に選んだ空港は避ける
+const AUTO_AVOID_RECENT = 10; // 直近 10 回に選んだ空港は避ける
+const AUTO_MAX_ATTEMPTS = 3; // METAR が無い空港に当たったら、別の空港で 3 回まで選び直す
+const AUTO_MAX_AGE_SEC = 3 * 3600; // 3 時間より古い METAR は投稿しない
 
 type AutoData = { lastPostedAt?: number; recent?: string[] };
 
@@ -65,24 +67,34 @@ export default class extends Module {
 		// 起動し直した直後に続けて投稿しないよう、前回の時刻は記憶（memory.json）に残す
 		if (data.lastPostedAt != null && now - data.lastPostedAt < intervalMin * 60 * 1000) return;
 
-		const recent = data.recent ?? [];
-		const icao = pickAirport(recent);
 		// 先に時刻を記録する（取得に失敗しても、10 分ごとに API を叩き続けないため）
-		this.setData({ lastPostedAt: now, recent: [icao, ...recent].slice(0, AUTO_AVOID_RECENT) });
+		const recent = [...(data.recent ?? [])];
+		this.setData({ lastPostedAt: now, recent });
 
-		try {
-			const station = await this.fetchStation(icao);
-			if (station.metar == null) {
-				this.log(`auto post skipped: no METAR for ${icao}`);
+		// 小さな空港は朝の運用の前などで METAR がまだ無い（または古い）ことがあるので、別の空港で 3 回まで選び直す
+		for (let attempt = 0; attempt < AUTO_MAX_ATTEMPTS; attempt++) {
+			const icao = pickAirport(recent);
+			recent.unshift(icao);
+			recent.splice(AUTO_AVOID_RECENT);
+			this.setData({ lastPostedAt: now, recent });
+			try {
+				const station = await this.fetchStation(icao);
+				const obs = station.metar?.obsTime;
+				if (station.metar == null || obs == null || now / 1000 - obs > AUTO_MAX_AGE_SEC) {
+					this.log(`auto post: no recent METAR for ${icao}, trying another airport`);
+					continue;
+				}
+				const text = `今の${JP_AIRPORTS[icao]}の天気（METAR）です✈\n\n${decodeMetar(station.metar, JP_AIRPORTS[icao])}\n\n${FOOTER}`;
+				const visibility = config.metarAutoPostVisibility;
+				await this.ai.post(visibility ? { text, visibility } : { text });
+				this.log(`auto posted: ${icao}`);
 				return;
+			} catch (err: unknown) {
+				this.log(`auto post failed for ${icao}: ${err instanceof Error ? err.message : String(err)}`);
+				return; // API が落ちているときは選び直さない（次の回まで待つ）
 			}
-			const text = `今の${JP_AIRPORTS[icao]}の天気（METAR）です✈\n\n${decodeMetar(station.metar, JP_AIRPORTS[icao])}\n\n${FOOTER}`;
-			const visibility = config.metarAutoPostVisibility;
-			await this.ai.post(visibility ? { text, visibility } : { text });
-			this.log(`auto posted: ${icao}`);
-		} catch (err: unknown) {
-			this.log(`auto post failed for ${icao}: ${err instanceof Error ? err.message : String(err)}`);
 		}
+		this.log('auto post skipped: no airport had a recent METAR');
 	}
 
 	@bindThis
