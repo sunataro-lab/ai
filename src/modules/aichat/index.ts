@@ -549,8 +549,15 @@ export default class extends Module {
 		if (exist != null) return false;
 
 		// msg.idをもとにnotes/childrenを呼び出し、会話中のidかチェック
-		const childrenData = await this.ai.api('notes/children', { noteId: choseNote.id });
+		const childrenData = await this.ai.api('notes/children', { noteId: choseNote.id, limit: 100 });
 		if (childrenData != undefined) {
+			// homelab 2026-12-03: 藍がもう返信したノートには、もう一度ランダムトークをしない。
+			// aichatHist は返信から TIMEOUT_TIME（30 分）で消えるため、間隔がそれより長いと、
+			// ローカル TL に残った同じノートが次の回にまた選ばれていた（402 で 60 分おきに 2 回）
+			if ((childrenData as { userId: string }[]).some(message => message.userId === aiId)) {
+				this.log('AiChat(randomtalk) end.Because already replied: ' + choseNote.id);
+				return false;
+			}
 			for (const message of childrenData) {
 				exist = this.aichatHist.findOne({
 					postId: message.id
